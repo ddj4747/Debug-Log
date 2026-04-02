@@ -49,10 +49,12 @@ void Debug::LogI(const std::string& message, const DebugLogType_ type) {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
 
+#ifndef DISABLE_FILE_LOGGING
         if (!m_initFlag) {
-            m_initFlag = true;
             Init();
+            m_initFlag = true;
         }
+#endif
 
         const std::string timeStamp = GetTimestamp();
 
@@ -135,7 +137,9 @@ std::string Debug::GetTimestamp() {
 
 std::chrono::time_point<std::chrono::system_clock> Debug::ParseTimestamp(const std::string_view str) {
     std::tm tm{};
-    std::istringstream iss((str.data()));
+    tm.tm_isdst = -1;
+
+    std::istringstream iss{std::string(str)};
     iss >> std::get_time(&tm, "%Y-%m-%d_%H-%M-%S");
 
     if (iss.fail())
@@ -149,27 +153,29 @@ void Debug::SetSettings(const Settings& settings) {
     std::lock_guard<std::mutex> lock(m_mutex);
 
     m_settings = settings;
-    if (m_fileLogStream.is_open() || m_fileLogErrorStream.is_open()) {
-        Shutdown();
-    }
+    if (m_fileLogStream.is_open()) m_fileLogStream.close();
+    if (m_fileLogErrorStream.is_open()) m_fileLogErrorStream.close();
+    m_currentLogStreamFileSize = 0;
+    m_currentLogErrorStreamFileSize = 0;
+    m_initFlag = false;
 
-    m_initFlag = true;
+#ifndef DISABLE_FILE_LOGGING
     Init();
+    m_initFlag = true;
+#endif
 }
 
 void Debug::Shutdown() {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_fileLogStream.is_open()) m_fileLogStream.close();
     if (m_fileLogErrorStream.is_open()) m_fileLogErrorStream.close();
+    m_currentLogStreamFileSize = 0;
+    m_currentLogErrorStreamFileSize = 0;
     m_initFlag = false;
 }
 
 
 void Debug::Init() {
-    if (!std::filesystem::is_directory(std::filesystem::path("logs/"))) {
-        std::filesystem::create_directory(std::filesystem::path("logs/"));
-    }
-
     const std::filesystem::path allLogsRoot = std::filesystem::path(m_settings.rootPath / "logs/all/");
     const std::filesystem::path errorLogsRoot = std::filesystem::path(m_settings.rootPath / "logs/errors/");
 
@@ -182,6 +188,13 @@ void Debug::Init() {
 
     m_fileLogStream.open(allLogPath, std::ios::out | std::ios::app);
     m_fileLogErrorStream.open(errorLogPath, std::ios::out | std::ios::app);
+
+    std::error_code ec;
+    m_currentLogStreamFileSize = std::filesystem::file_size(allLogPath, ec);
+    if (ec) m_currentLogStreamFileSize = 0;
+    ec.clear();
+    m_currentLogErrorStreamFileSize = std::filesystem::file_size(errorLogPath, ec);
+    if (ec) m_currentLogErrorStreamFileSize = 0;
 
     ClearLogs(allLogsRoot);
     ClearLogs(errorLogsRoot);
@@ -211,7 +224,7 @@ void Debug::ClearLogs(const std::filesystem::path& rootPath) {
             std::chrono::time_point<std::chrono::system_clock> timestamp = ParseTimestamp(fileName.substr(0, fileName.size()-4));
 
             auto diff = std::chrono::duration_cast<std::chrono::seconds>(now - timestamp);
-            if (diff.count() > m_settings.deleteLogsAfter) {
+            if (diff.count() > 0 && static_cast<unsigned long long>(diff.count()) > m_settings.deleteLogsAfter) {
                 std::filesystem::remove(file);
                 continue;
             }

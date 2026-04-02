@@ -78,6 +78,7 @@ if (DEBUG_LOG_TESTS_ENABLED)
     FetchContent_MakeAvailable(google-benchmark)
     
     include(GoogleTest)
+    enable_testing()
 
     FILE(GLOB_RECURSE TEST_FILES tests/*.cpp)
 
