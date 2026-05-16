@@ -20,6 +20,7 @@ class Debug {
 public:
     struct Settings {
         std::filesystem::path rootPath;
+        std::string           applicationName;
         size_t                maxFileSize;
         size_t                maxLogFilesAmount;
         size_t                deleteLogsAfter;

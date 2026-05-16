@@ -9,6 +9,10 @@
 
 #include "fmt/os.h"
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
 #ifndef DISABLE_LOGGING_STACKTRACE
 #include <boost/stacktrace.hpp>
 #endif
@@ -28,6 +32,7 @@ std::ofstream Debug::m_fileLogErrorStream{};
 bool Debug::m_initFlag{};
 Debug::Settings Debug::m_settings{
     "",
+    "DebugLog",
     2 * 1024 * 1024,
     10,
     60 * 60 * 24 * 7
@@ -51,8 +56,11 @@ void Debug::LogI(const std::string& message, const DebugLogType_ type) {
 
 #ifndef DISABLE_FILE_LOGGING
         if (!m_initFlag) {
-            Init();
-            m_initFlag = true;
+            try {
+                Init();
+                m_initFlag = true;
+            } catch (...) {
+            }
         }
 #endif
 
@@ -69,14 +77,27 @@ void Debug::LogI(const std::string& message, const DebugLogType_ type) {
 #else
         const std::string formatted = fmt::format("[{:<8}{}] {}", LogTypeToString(type), timeStamp, message);
 #endif
+
+#ifdef __ANDROID__
+        android_LogPriority priority = ANDROID_LOG_DEBUG;
+        switch (type) {
+            case DebugLogType_::DEFAULT_DEBUG_LOG: priority = ANDROID_LOG_DEBUG; break;
+            case DebugLogType_::WARNING_DEBUG_LOG: priority = ANDROID_LOG_WARN; break;
+            case DebugLogType_::ERROR_DEBUG_LOG:   priority = ANDROID_LOG_ERROR; break;
+        }
+        __android_log_print(priority, m_settings.applicationName.c_str(), "%s", message.c_str());
+#endif
+
         switch (type) {
         case DebugLogType_::DEFAULT_DEBUG_LOG:
 #ifndef DISABLE_CONSOLE_LOGGING
             fmt::print("{}\n", sanitizeUtf8(formatted));
 #endif // !DISABLE_CONSOLE_LOGGING
 #ifndef DISABLE_FILE_LOGGING
-            m_currentLogStreamFileSize += formatted.size() + 1;
-            m_fileLogStream << formatted << std::endl;
+            if (m_fileLogStream.is_open()) {
+                m_currentLogStreamFileSize += formatted.size() + 1;
+                m_fileLogStream << formatted << std::endl;
+            }
 #endif // !DISABLE_FILE_LOGGING
             break;
 
@@ -85,10 +106,14 @@ void Debug::LogI(const std::string& message, const DebugLogType_ type) {
             fmt::print(fg(fmt::color::yellow), "{}\n", sanitizeUtf8(formatted));
 #endif // !DISABLE_CONSOLE_LOGGING
 #ifndef DISABLE_FILE_LOGGING
-            m_currentLogStreamFileSize += formatted.size() + 1;
-            m_currentLogErrorStreamFileSize += formatted.size() + 1;
-            m_fileLogStream << formatted << std::endl;
-            m_fileLogErrorStream << formatted << std::endl;
+            if (m_fileLogStream.is_open()) {
+                m_currentLogStreamFileSize += formatted.size() + 1;
+                m_fileLogStream << formatted << std::endl;
+            }
+            if (m_fileLogErrorStream.is_open()) {
+                m_currentLogErrorStreamFileSize += formatted.size() + 1;
+                m_fileLogErrorStream << formatted << std::endl;
+            }
 #endif // !DISABLE_FILE_LOGGING
             break;
 
@@ -97,10 +122,14 @@ void Debug::LogI(const std::string& message, const DebugLogType_ type) {
             fmt::print(fg(fmt::color::red), "{}\n", sanitizeUtf8(formatted));
 #endif // !DISABLE_CONSOLE_LOGGING
 #ifndef DISABLE_FILE_LOGGING
-            m_currentLogStreamFileSize += formatted.size() + 1;
-            m_currentLogErrorStreamFileSize += formatted.size() + 1;
-            m_fileLogStream << formatted << std::endl;
-            m_fileLogErrorStream << formatted << std::endl;
+            if (m_fileLogStream.is_open()) {
+                m_currentLogStreamFileSize += formatted.size() + 1;
+                m_fileLogStream << formatted << std::endl;
+            }
+            if (m_fileLogErrorStream.is_open()) {
+                m_currentLogErrorStreamFileSize += formatted.size() + 1;
+                m_fileLogErrorStream << formatted << std::endl;
+            }
 #endif // !DISABLE_FILE_LOGGING
             break;
         }
@@ -160,8 +189,12 @@ void Debug::SetSettings(const Settings& settings) {
     m_initFlag = false;
 
 #ifndef DISABLE_FILE_LOGGING
-    Init();
-    m_initFlag = true;
+    try {
+        Init();
+        m_initFlag = true;
+    } catch (...) {
+        m_initFlag = false;
+    }
 #endif
 }
 
@@ -176,18 +209,37 @@ void Debug::Shutdown() {
 
 
 void Debug::Init() {
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_DEBUG, m_settings.applicationName.c_str(), "Debug::Init() called with rootPath: %s", m_settings.rootPath.string().c_str());
+#endif
     const std::filesystem::path allLogsRoot = std::filesystem::path(m_settings.rootPath / "logs/all/");
     const std::filesystem::path errorLogsRoot = std::filesystem::path(m_settings.rootPath / "logs/errors/");
 
-    std::filesystem::create_directories(allLogsRoot);
-    std::filesystem::create_directories(errorLogsRoot);
+    std::error_code create_ec;
+    std::filesystem::create_directories(allLogsRoot, create_ec);
+    if (create_ec) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_ERROR, m_settings.applicationName.c_str(), "Failed to create allLogsRoot: %s", create_ec.message().c_str());
+#endif
+    }
+    std::filesystem::create_directories(errorLogsRoot, create_ec);
 
     const std::string fileName = GetTimestamp() + ".log";
     const std::filesystem::path allLogPath(allLogsRoot / fileName);
     const std::filesystem::path errorLogPath(errorLogsRoot / fileName);
 
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_DEBUG, m_settings.applicationName.c_str(), "Opening log files: %s", allLogPath.string().c_str());
+#endif
+
     m_fileLogStream.open(allLogPath, std::ios::out | std::ios::app);
     m_fileLogErrorStream.open(errorLogPath, std::ios::out | std::ios::app);
+
+    if (!m_fileLogStream.is_open()) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_ERROR, m_settings.applicationName.c_str(), "Failed to open m_fileLogStream");
+#endif
+    }
 
     std::error_code ec;
     m_currentLogStreamFileSize = std::filesystem::file_size(allLogPath, ec);

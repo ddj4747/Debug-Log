@@ -42,6 +42,10 @@ else()
     target_link_libraries(Debug-Log PUBLIC fmt::fmt)
 endif()
 
+if (ANDROID)
+    target_link_libraries(Debug-Log PUBLIC log)
+endif()
+
 if (DEBUG_LOG_DISABLE_LOGGING OR (DEBUG_LOG_DISABLE_CONSOLE_LOGGING AND DEBUG_LOG_DISABLE_FILE_LOGGING))
     add_compile_definitions(
             DISABLE_LOGGING
