@@ -1,12 +1,12 @@
-# Debug-Log
+# Debug-Log Documentation
 
-Debug-Log is a lightweight C++ logging utility with printf-style formatting, automatic file logging, and optional stack traces using the Boost library.
+Debug-Log is a lightweight C++17/C++20 logging utility with `{fmt}` brace-style formatting, automatic file logging with rotation and retention, Android Logcat support, and optional stack traces via Boost.Stacktrace.
 
 ---
 
-## ✅ Getting Started
+## Getting Started
 
-To use Debug-Log, simply include the header:
+Include the header and link against `Debug-Log::Debug-Log` (or `Debug-Log`):
 
 ```cpp
 #include <DebugLog.h>
@@ -14,27 +14,27 @@ To use Debug-Log, simply include the header:
 
 ---
 
-## 📁 Directory Structure
+## Directory Structure
 
-Logs are saved to the following locations:
+Logs are saved under `<rootPath>/logs/`:
 
-```
+```text
 logs/
 ├── all/     # All log messages
-└── errors/  # Warning and error messages
+└── errors/  # Warning and error messages (created lazily on first warning/error)
 ```
 
-Each run creates a new log file named with the current timestamp (e.g., `2025-06-24_12-34-56.log`).
+Each log file is named using the local timestamp `YYYY-MM-DD_HH-MM-SS.log`. If rotation occurs multiple times within the same second, a monotonic suffix is appended (e.g., `2025-06-24_12-34-56_1.log`, `2025-06-24_12-34-56_2.log`).
 
-## 📝 Logging Functions
+---
 
-Debug-Log uses the `{fmt}` library for printf-style formatting.
+## Logging Functions
+
+Debug-Log uses `{fmt}` brace-style (`{}`) formatting when format arguments are provided. Single-argument string calls are logged verbatim without format-string parsing, so literal `{` and `}` characters are safe.
 
 ### `Debug::Log()`
 
-Logs a standard informational message.
-
-**Saved to:** `logs/all/<timestamp>.log`
+Logs a standard informational message to `stdout` and `logs/all/<timestamp>.log`.
 
 ```cpp
 #include <DebugLog.h>
@@ -48,31 +48,28 @@ int main() {
     Debug::Log("This is a standard log message.");
     Debug::Log("This is message1: {}", message1);
     Debug::Log("This is message2: {}, and a number: {}", message2, value);
+    Debug::Log(value);
 
     return 0;
 }
 ```
 
-**Output:**
-```
-[LOG 2025-06-24_12-34-56] This is a standard log message.
-[LOG 2025-06-24_12-34-56] This is message1: Message1
-[LOG 2025-06-24_12-34-56] This is message2: Message2, and a number: 42
+Output:
+```text
+[LOG     2025-06-24_12-34-56] This is a standard log message.
+[LOG     2025-06-24_12-34-56] This is message1: Message1
+[LOG     2025-06-24_12-34-56] This is message2: Message2, and a number: 42
+[LOG     2025-06-24_12-34-56] 42
 ```
 
 ---
 
-### ⚠️ `Debug::LogWarning()`
+### `Debug::LogWarning()`
 
-Logs a warning about a non-critical issue and includes a stack trace.
-
-**Saved to:**
-- `logs/all/<timestamp>.log`
-- `logs/errors/<timestamp>.log`
+Logs a warning to `stderr` (colored yellow when attached to a TTY), `logs/all/<timestamp>.log`, and `logs/errors/<timestamp>.log`. Includes a stack trace when Boost.Stacktrace is enabled.
 
 ```cpp
 #include <DebugLog.h>
-#include <string>
 
 void someFunction() {
     Debug::LogWarning("Something unexpected happened here.");
@@ -84,28 +81,14 @@ int main() {
 }
 ```
 
-**Output:**
-```
-[WARNING 2025-06-24_12-34-56] Something unexpected happened here.
-Stacktrace (
-  0# someFunction() at /path/to/your/project/main.cpp:8
-  1# main at /path/to/your/project/main.cpp:12
-)
-```
-
 ---
 
-### ❌ `Debug::LogError()`
+### `Debug::LogError()`
 
-Logs a critical error message and includes a stack trace.
-
-**Saved to:**
-- `logs/all/<timestamp>.log`
-- `logs/errors/<timestamp>.log`
+Logs an error to `stderr` (colored red when attached to a TTY), `logs/all/<timestamp>.log`, and `logs/errors/<timestamp>.log`. Automatically flushes file streams and includes a stack trace when Boost.Stacktrace is enabled.
 
 ```cpp
 #include <DebugLog.h>
-#include <string>
 
 void criticalOperation() {
     Debug::LogError("A critical error occurred!");
@@ -117,56 +100,56 @@ int main() {
 }
 ```
 
-**Output:**
+---
+
+## Logger Configuration & Lifecycle
+
+```cpp
+Debug::SetSettings(const Debug::Settings& settings);
+Debug::Settings current = Debug::GetSettings();
+Debug::Flush();
+Debug::Shutdown();
 ```
-[ERROR 2025-06-24_12-34-56] A critical error occurred!
-Stacktrace (
-  0# criticalOperation() at /path/to/your/project/main.cpp:8
-  1# main at /path/to/your/project/main.cpp:12
-)
-```
+
+### `Debug::Settings` Fields
+
+All fields have default member initializers so you only need to override the options you want to customize:
+
+| Option | Default | Description |
+|---|---|---|
+| `rootPath` | `""` (current working directory) | Root directory under which `logs/all` and `logs/errors` are created. |
+| `applicationName` | `"DebugLog"` | Log tag used for Android Logcat (`__android_log_print`). |
+| `maxFileSize` | `2 * 1024 * 1024` (2 MiB) | Maximum size (in bytes) of a single `.log` file before rotating. Set to `0` to disable size-based rotation. |
+| `maxLogFilesAmount` | `10` | Maximum number of `.log` files retained per log directory (`all` and `errors` independently). Set to `0` to disable count-based pruning. |
+| `deleteLogsAfter` | `604800` (7 days) | Maximum lifetime (in seconds) of a `.log` file before automatic deletion. Set to `0` to disable age-based pruning. |
+| `autoFlush` | `false` | When `true`, flushes file streams after every log call. Error logs always flush regardless of this setting. |
 
 ---
 
-## 🔧 Logger Configuration
+## CMake Configuration
 
-### Logger behavior can be customized via:
-``` cpp
-Debug::SetSettings(const Debug::Settings& settings);
-```
-### Available Options
+Debug-Log provides the following CMake options:
 
-| Option            | Description                                                                                                 |
-|-------------------|-------------------------------------------------------------------------------------------------------------|
-| rootPath          | Directory where log files are stored. If it does not exist, it will be created automatically.               |
-| maxFileSize       | Maximum size (in bytes) of a single .log file. When exceeded, a new log file is created.                    |
-| maxLogFilesAmount | Maximum number of log files retained in rootPath. When the limit is exceeded, the oldest files are removed. |
-| deleteLogsAfter   | Maximum lifetime (in seconds) of a log file. Files older than this value are automatically deleted.         |
+| Option | Default | Description |
+|---|---|---|
+| `DEBUG_LOG_DISABLE_LOGGING` | `OFF` | Disables all logging functionality at compile time (including formatting overhead). |
+| `DEBUG_LOG_DISABLE_CONSOLE_LOGGING` | `OFF` | Disables console / Android Logcat output. |
+| `DEBUG_LOG_DISABLE_FILE_LOGGING` | `OFF` | Disables writing log files to disk. |
+| `DEBUG_LOG_DISABLE_STACKTRACE` | `OFF` | Disables Boost stack trace capture for warnings and errors. |
+| `DEBUG_LOG_TESTS_ENABLED` | `OFF` | Builds the GoogleTest unit test suite (`DebugLogTests`). |
+| `DEBUG_LOG_BENCHMARKS_ENABLED` | `OFF` | Builds the Google Benchmark suite (`DebugLogBenchmark`). |
 
-## ⚙️ CMake Configuration
-
-DebugLog supports several CMake options to customize logging behavior:
-
-| Option | Description |
-|--------|-------------|
-| `DEBUG_LOG_DISABLE_LOGGING` | Disables all logging functionality entirely. |
-| `DEBUG_LOG_DISABLE_CONSOLE_LOGGING` | Prevents logs from being printed to the console. |
-| `DEBUG_LOG_DISABLE_FILE_LOGGING` | Prevents logs from being written to log files. |
-| `DEBUG_LOG_DISABLE_STACKTRACE` | Disables stack trace generation for warnings and errors. |
-
-To set an option, add to your `CMakeLists.txt`:
+Example in a consumer `CMakeLists.txt`:
 
 ```cmake
-set(DEBUG_LOG_DISABLE_CONSOLE_LOGGING ON)
+set(DEBUG_LOG_DISABLE_CONSOLE_LOGGING ON CACHE BOOL "" FORCE)
 ```
 
 ---
 
-## 📌 Notes
+## Notes
 
-- Stack traces for `Debug::LogWarning()` and `Debug::LogError()` require the Boost library. If Boost is not found, stack trace generation is disabled.
-- Timestamps follow the format: `YYYY-MM-DD_HH-MM-SS`.
-- Logging functions accept both `const char*` and `std::string`, and support `{fmt}`-style format strings.
-- Ensure the `logs/` directory is writable by the application.
-- Log file creation is deferred until the first log call.
-- If opening a log file fails, the program will throw a `std::runtime_error`.
+- Stack traces for `Debug::LogWarning()` and `Debug::LogError()` require Boost. If Boost is not found, stack trace capture is disabled automatically.
+- Timestamps follow `YYYY-MM-DD_HH-MM-SS` (local time), with optional `_<n>` suffixes for same-second rotation.
+- Log file creation is deferred until the first log entry for each stream (`all` opens on any log; `errors` opens lazily on the first warning/error). Calling `Debug::SetSettings()` closes active streams and prunes existing log directories if they already exist, without eagerly creating empty log files.
+- Filesystem failures (such as an unwritable `rootPath`) are handled gracefully without throwing exceptions; logging to disk can resume after updating settings with a valid `rootPath` or calling `Debug::Shutdown()`.

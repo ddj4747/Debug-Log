@@ -8,23 +8,88 @@ on:
 
 jobs:
   build:
-    name: Build & Test (${{ matrix.os }})
+    name: Build & Test (${{ matrix.os }}, C++${{ matrix.cxx_std }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        cxx_std: [17, 20]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Configure CMake
-        run: cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DDEBUG_LOG_TESTS_ENABLED=ON
+        run: >
+          cmake -B build -S . -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std }}
+          -DCMAKE_CXX_STANDARD_REQUIRED=ON
+          -DDEBUG_LOG_TESTS_ENABLED=ON
 
       - name: Build
         run: cmake --build build --config Release
 
       - name: Run tests
         working-directory: ./build
+        env:
+          GTEST_SHUFFLE: "1"
         run: ctest --output-on-failure
+
+  sanitizers:
+    name: Sanitizers (${{ matrix.sanitizer }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: >
+          cmake -B build -S . -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DDEBUG_LOG_TESTS_ENABLED=ON
+          -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=${{ matrix.sanitizer }}"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Run tests
+        working-directory: ./build
+        run: ctest --output-on-failure
+
+  compile-options:
+    name: Build Options (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: disable-logging
+            flags: -DDEBUG_LOG_DISABLE_LOGGING=ON
+          - name: disable-console
+            flags: -DDEBUG_LOG_DISABLE_CONSOLE_LOGGING=ON
+          - name: disable-file
+            flags: -DDEBUG_LOG_DISABLE_FILE_LOGGING=ON
+          - name: disable-stacktrace
+            flags: -DDEBUG_LOG_DISABLE_STACKTRACE=ON
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release ${{ matrix.flags }}
+
+      - name: Build
+        run: cmake --build build
